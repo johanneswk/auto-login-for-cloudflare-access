@@ -1,5 +1,7 @@
 name: Build and release
 
+# Every run first runs `composer test` and `composer lint`; nothing is built or released if they fail.
+#
 # Push to any branch: builds the plugin zip and publishes it as the "Test build" pre-release.
 #
 # Release: Actions -> "Build and release" -> Run workflow (on main) -> choose patch, minor or major.
@@ -45,6 +47,18 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v5
 
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.0'
+          tools: composer:v2
+
+      - name: Test and lint
+        run: |
+          composer install --no-interaction --prefer-dist
+          composer test
+          composer lint
+
       - name: Bump version
         if: env.RELEASE == 'true'
         env:
@@ -80,13 +94,7 @@ jobs:
           git push -q origin HEAD:main "refs/tags/$version"
           echo "Released $current -> $version"
 
-      - name: Set up PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.0'
-          tools: composer:v2
-
-      - name: Install dependencies
+      - name: Install production dependencies
         run: composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
 
       - name: Build zip
@@ -98,8 +106,9 @@ jobs:
 
           mkdir -p "dist/$SLUG"
           shopt -s extglob
-          # Dot-folders (.git, .github, .wordpress-org), README.md and assets/ stay out of the plugin.
-          cp -r !(dist|README.md|assets) "dist/$SLUG/"
+          # Only the plugin goes in the zip: no dot-folders (.git, .github, .wordpress-org),
+          # GitHub docs, AI instructions, tests or lint config.
+          cp -r !(dist|README.md|assets|AGENTS.md|CLAUDE.md|tests|phpcs.xml.dist) "dist/$SLUG/"
           (cd dist && zip -qr "../$zip" "$SLUG")
 
       - name: Publish test build

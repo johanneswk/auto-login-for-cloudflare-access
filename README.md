@@ -35,7 +35,11 @@ Requires PHP 8.0+ and Composer. Dependencies are not committed; `composer.lock` 
 
 ```sh
 composer install
+composer test   # test suite, no WordPress needed
+composer lint   # WordPress.org review rules and PHP 8.0 compatibility
 ```
+
+Contributor and AI-agent instructions (rules, release process, conventions) are in [`AGENTS.md`](AGENTS.md).
 
 ### Releasing
 

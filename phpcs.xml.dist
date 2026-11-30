@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<ruleset name="auto-login-for-cloudflare-access">
+    <description>WordPress.org review rules (security, i18n, prefixes) and PHP 8.0+ compatibility.</description>
+
+    <file>auto-login-for-cloudflare-access.php</file>
+    <file>settings.php</file>
+    <file>uninstall.php</file>
+
+    <arg name="colors"/>
+    <arg value="s"/>
+
+    <config name="testVersion" value="8.0-"/>
+    <config name="minimum_wp_version" value="6.3"/>
+
+    <rule ref="WordPress.Security"/>
+    <rule ref="WordPress.WP.I18n">
+        <properties>
+            <property name="text_domain" type="array">
+                <element value="auto-login-for-cloudflare-access"/>
+            </property>
+        </properties>
+    </rule>
+    <rule ref="WordPress.WP.AlternativeFunctions"/>
+    <rule ref="WordPress.WP.DeprecatedFunctions"/>
+    <rule ref="WordPress.WP.DiscouragedFunctions"/>
+    <rule ref="WordPress.WP.GlobalVariablesOverride"/>
+    <rule ref="WordPress.PHP.DevelopmentFunctions"/>
+    <rule ref="WordPress.PHP.DiscouragedPHPFunctions"/>
+    <rule ref="WordPress.PHP.RestrictedPHPFunctions"/>
+    <rule ref="WordPress.DB"/>
+    <rule ref="WordPress.DateTime"/>
+    <rule ref="WordPress.NamingConventions.PrefixAllGlobals">
+        <properties>
+            <property name="prefixes" type="array">
+                <element value="AutoLoginWithCloudflare"/>
+            </property>
+        </properties>
+    </rule>
+    <rule ref="Generic.PHP.DisallowShortOpenTag"/>
+    <rule ref="Generic.PHP.DisallowAlternativePHPTags"/>
+    <rule ref="PHPCompatibilityWP"/>
+</ruleset>
