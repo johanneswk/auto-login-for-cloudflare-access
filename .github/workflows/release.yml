@@ -2,6 +2,7 @@ name: Build plugin zip
 
 # Every push builds a test build and publishes it as a pre-release for the plugin's version.
 # To publish a stable release: Actions -> "Build plugin zip" -> Run workflow -> tick "stable".
+# A stable run also deploys that version to WordPress.org (SVN trunk, tags/<version>, assets).
 # Once a version is stable, pushes no longer touch it; bump "Version:" for the next build.
 on:
   push:
@@ -87,3 +88,48 @@ jobs:
           else
             gh release edit "$VERSION" --notes "Automated test build from ${GITHUB_SHA::7}. Not a stable release."
           fi
+
+      # Only for manual "stable" runs: publish the same build to the WordPress.org directory.
+      # Needs repository secrets SVN_USERNAME and SVN_PASSWORD (your WordPress.org SVN password).
+      - name: Deploy to WordPress.org
+        if: env.STABLE == 'true'
+        env:
+          SVN_URL: https://plugins.svn.wordpress.org/auto-login-for-cloudflare-access
+          SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+        run: |
+          [ -n "$SVN_USERNAME" ] && [ -n "$SVN_PASSWORD" ] || { echo "::error::Add the SVN_USERNAME and SVN_PASSWORD repository secrets."; exit 1; }
+
+          stable_tag=$(awk -F': *' 'tolower($1) == "stable tag" {print $2; exit}' readme.txt | tr -d '\r ')
+          [ "$stable_tag" = "$VERSION" ] || { echo "::error::readme.txt Stable tag ($stable_tag) does not match Version ($VERSION)."; exit 1; }
+
+          # Deploy exactly what the stable GitHub release was built from.
+          tagged=$(git ls-remote origin "refs/tags/$VERSION" | cut -f1)
+          [ "$tagged" = "$GITHUB_SHA" ] || { echo "::error::Release $VERSION was built from another commit. Bump the version to publish this one."; exit 1; }
+
+          command -v svn >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq subversion >/dev/null; }
+
+          if svn ls "$SVN_URL/tags/$VERSION" >/dev/null 2>&1; then
+            echo "::warning::$VERSION is already on WordPress.org; nothing deployed."
+            exit 0
+          fi
+
+          svn checkout -q --depth immediates "$SVN_URL" svn-wporg
+          svn update -q --set-depth infinity svn-wporg/trunk svn-wporg/assets
+          rsync -a --delete --exclude=.svn "dist/$SLUG/" svn-wporg/trunk/
+          rsync -a --delete --exclude=.svn .wordpress-org/ svn-wporg/assets/
+
+          cd svn-wporg
+          svn add -q --force trunk assets
+          svn status | awk '/^!/ {print $2}' | xargs -r svn rm -q
+          for f in assets/*; do
+            case "$f" in
+              *.png) svn propset -q svn:mime-type image/png "$f" ;;
+              *.jpg|*.jpeg) svn propset -q svn:mime-type image/jpeg "$f" ;;
+              *.svg) svn propset -q svn:mime-type image/svg+xml "$f" 2>/dev/null ;;
+            esac
+          done
+          svn copy -q trunk "tags/$VERSION"
+          svn status
+          svn commit -q -m "Release $VERSION" --username "$SVN_USERNAME" --password "$SVN_PASSWORD" --non-interactive --no-auth-cache
+          echo "Published $VERSION to https://wordpress.org/plugins/$SLUG/"
