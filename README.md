@@ -37,9 +37,17 @@ Requires PHP 8.0+ and Composer. Dependencies are not committed; `composer.lock` 
 composer install
 ```
 
-Every push builds the installable zip (with `vendor/`) via GitHub Actions and publishes it as a pre-release for the current `Version:`. To make that version stable, run the **Build plugin zip** workflow manually (Actions → Run workflow) with **stable** ticked. A stable release is never overwritten; bump the version for the next build.
+### Releasing
 
-`.wordpress-org/` holds the WordPress.org listing images (icon, banner, screenshots). They are not part of the plugin zip; copy them to the SVN `assets/` folder.
+Never edit version numbers by hand.
+
+1. While working, add changelog lines to `readme.txt` under an `= Unreleased =` heading at the top of `== Changelog ==`.
+2. Every push builds the zip and publishes it as the **Test build** pre-release on GitHub, for testing.
+3. To release: **Actions → Build and release → Run workflow** on `main`, and choose **patch**, **minor** or **major**. The workflow bumps the version in the plugin header and `Stable tag`, turns `= Unreleased =` into the version heading, commits and tags it, publishes the GitHub release, and deploys it to WordPress.org (SVN `trunk`, `tags/<version>` and `assets`).
+
+Deploying needs the repository secrets `SVN_USERNAME` and `SVN_PASSWORD` (your WordPress.org SVN password).
+
+`.wordpress-org/` holds the WordPress.org listing images (icon, banner, screenshots). They are not part of the plugin zip; releases copy them to SVN `assets/`.
 
 ## License
 

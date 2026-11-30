@@ -1,19 +1,29 @@
-name: Build plugin zip
+name: Build and release
 
-# Every push builds a test build and publishes it as a pre-release for the plugin's version.
-# To publish a stable release: Actions -> "Build plugin zip" -> Run workflow -> tick "stable".
-# A stable run also deploys that version to WordPress.org (SVN trunk, tags/<version>, assets).
-# Once a version is stable, pushes no longer touch it; bump "Version:" for the next build.
+# Push to any branch: builds the plugin zip and publishes it as the "Test build" pre-release.
+#
+# Release: Actions -> "Build and release" -> Run workflow (on main) -> choose patch, minor or major.
+# The workflow then
+#   1. bumps "Version:" in the plugin header and "Stable tag:" in readme.txt,
+#   2. renames the "= Unreleased =" changelog section in readme.txt to "= <version> =",
+#   3. commits "Release <version>", tags it and pushes both,
+#   4. publishes the GitHub release (notes = that changelog section),
+#   5. deploys to WordPress.org: SVN trunk, tags/<version>, and assets from .wordpress-org/.
+#      Needs repository secrets SVN_USERNAME and SVN_PASSWORD.
 on:
   push:
     branches:
       - '**'
   workflow_dispatch:
     inputs:
-      stable:
-        description: 'Publish this version as a stable release'
-        type: boolean
-        default: false
+      bump:
+        description: 'Release a new version: which part to increase'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: patch
 
 permissions:
   contents: read
@@ -26,14 +36,49 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # create releases and move the version tag
+      contents: write # push the release commit and tag, create releases
     env:
       SLUG: auto-login-for-cloudflare-access
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      STABLE: ${{ inputs.stable || false }}
+      RELEASE: ${{ github.event_name == 'workflow_dispatch' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+
+      - name: Bump version
+        if: env.RELEASE == 'true'
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Run releases from the main branch."; exit 1; }
+
+          current=$(sed -n 's/^ \* Version: *//p' "$SLUG.php" | head -1 | tr -d '\r ')
+          [[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Current version '$current' is not X.Y.Z."; exit 1; }
+          IFS=. read -r major minor patch <<< "$current"
+          case "$BUMP" in
+            major) version="$((major + 1)).0.0" ;;
+            minor) version="$major.$((minor + 1)).0" ;;
+            *)     version="$major.$minor.$((patch + 1))" ;;
+          esac
+          if git ls-remote --exit-code origin "refs/tags/$version" >/dev/null; then
+            echo "::error::Tag $version already exists."
+            exit 1
+          fi
+
+          perl -pi -e "s/^( \\* Version: +).*/\${1}$version/" "$SLUG.php"
+          perl -pi -e "s/^Stable tag: .*/Stable tag: $version/" readme.txt
+          if grep -q '^= Unreleased =' readme.txt; then
+            perl -pi -e "s/^= Unreleased =/= $version =/" readme.txt
+          else
+            echo "::warning::No '= Unreleased =' section in readme.txt, so $version has no changelog entry."
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qam "Release $version"
+          git tag "$version"
+          git push -q origin HEAD:main "refs/tags/$version"
+          echo "Released $current -> $version"
 
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
@@ -44,68 +89,42 @@ jobs:
       - name: Install dependencies
         run: composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
 
-      - name: Read plugin version
-        run: |
-          version=$(awk -F': ' '/^\s*\* Version:/ {gsub(/^[ \t]+|[ \t]+$/, "", $2); print $2; exit}' "$SLUG.php")
-          [ -n "$version" ] || { echo "::error::No Version header found"; exit 1; }
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-
       - name: Build zip
         run: |
+          version=$(sed -n 's/^ \* Version: *//p' "$SLUG.php" | head -1 | tr -d '\r ')
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ "$RELEASE" = true ]; then zip="$SLUG-$version.zip"; else zip="$SLUG-test-${GITHUB_SHA::7}.zip"; fi
+          echo "ZIP=$zip" >> "$GITHUB_ENV"
+
           mkdir -p "dist/$SLUG"
           shopt -s extglob
-          # WordPress.org gets readme.txt; README.md and assets/ are for GitHub only.
+          # Dot-folders (.git, .github, .wordpress-org), README.md and assets/ stay out of the plugin.
           cp -r !(dist|README.md|assets) "dist/$SLUG/"
-          (cd dist && zip -qr "../$SLUG-$VERSION.zip" "$SLUG")
+          (cd dist && zip -qr "../$zip" "$SLUG")
+
+      - name: Publish test build
+        if: env.RELEASE != 'true'
+        run: |
+          gh release delete test-build --yes --cleanup-tag 2>/dev/null || true
+          gh release create test-build "$ZIP" --target "$GITHUB_SHA" --prerelease \
+            --title "Test build ($GITHUB_REF_NAME @ ${GITHUB_SHA::7})" \
+            --notes "Automated build of $GITHUB_REF_NAME at ${GITHUB_SHA::7}, based on $VERSION. For testing only; not a release."
 
       - name: Publish release
+        if: env.RELEASE == 'true'
         run: |
-          zip="$SLUG-$VERSION.zip"
-          state=$(gh release view "$VERSION" --json isPrerelease --jq .isPrerelease 2>/dev/null || echo none)
+          notes=$(awk -v h="= $VERSION =" '$0 == h {f = 1; next} f && /^=/ {exit} f' readme.txt)
+          gh release create "$VERSION" "$ZIP" --verify-tag --title "$VERSION" --latest \
+            --notes "${notes:-Release $VERSION.}"
 
-          if [ "$state" = false ]; then
-            echo "::warning::$VERSION is already a stable release and was left untouched. Bump the Version header for a new build."
-            exit 0
-          fi
-
-          if [ "$state" = none ]; then
-            if [ "$STABLE" = true ]; then
-              gh release create "$VERSION" "$zip" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest
-            else
-              gh release create "$VERSION" "$zip" --target "$GITHUB_SHA" --title "$VERSION (test build)" --prerelease \
-                --notes "Automated test build from ${GITHUB_SHA::7}. Not a stable release."
-            fi
-            exit 0
-          fi
-
-          # An existing pre-release: point its tag at this commit, then refresh or promote it.
-          git tag -f "$VERSION" "$GITHUB_SHA"
-          git push -f origin "refs/tags/$VERSION"
-          gh release upload "$VERSION" "$zip" --clobber
-          if [ "$STABLE" = true ]; then
-            gh release edit "$VERSION" --title "$VERSION" --prerelease=false --latest \
-              --notes "Stable release $VERSION. See the changelog in readme.txt."
-          else
-            gh release edit "$VERSION" --notes "Automated test build from ${GITHUB_SHA::7}. Not a stable release."
-          fi
-
-      # Only for manual "stable" runs: publish the same build to the WordPress.org directory.
-      # Needs repository secrets SVN_USERNAME and SVN_PASSWORD (your WordPress.org SVN password).
       - name: Deploy to WordPress.org
-        if: env.STABLE == 'true'
+        if: env.RELEASE == 'true'
         env:
           SVN_URL: https://plugins.svn.wordpress.org/auto-login-for-cloudflare-access
           SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
           SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
         run: |
           [ -n "$SVN_USERNAME" ] && [ -n "$SVN_PASSWORD" ] || { echo "::error::Add the SVN_USERNAME and SVN_PASSWORD repository secrets."; exit 1; }
-
-          stable_tag=$(awk -F': *' 'tolower($1) == "stable tag" {print $2; exit}' readme.txt | tr -d '\r ')
-          [ "$stable_tag" = "$VERSION" ] || { echo "::error::readme.txt Stable tag ($stable_tag) does not match Version ($VERSION)."; exit 1; }
-
-          # Deploy exactly what the stable GitHub release was built from.
-          tagged=$(git ls-remote origin "refs/tags/$VERSION" | cut -f1)
-          [ "$tagged" = "$GITHUB_SHA" ] || { echo "::error::Release $VERSION was built from another commit. Bump the version to publish this one."; exit 1; }
 
           command -v svn >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq subversion >/dev/null; }
 
