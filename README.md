@@ -39,6 +39,8 @@ composer install
 
 Every push builds the installable zip (with `vendor/`) via GitHub Actions and publishes it as a pre-release for the current `Version:`. To make that version stable, run the **Build plugin zip** workflow manually (Actions → Run workflow) with **stable** ticked. A stable release is never overwritten; bump the version for the next build.
 
+`.wordpress-org/` holds the WordPress.org listing images (icon, banner, screenshots). They are not part of the plugin zip; copy them to the SVN `assets/` folder.
+
 ## License
 
 GPL-2.0-or-later. Copyright (C) 2021 Kan-Ru Chen, (C) 2025-2026 Johannes Kistemaker.
