@@ -4,7 +4,7 @@
  * Plugin Name:        Auto Login for Cloudflare Access
  * Plugin URI:         https://github.com/johanneswk/auto-login-for-cloudflare-access
  * Description:        Log users in to WordPress automatically when they have signed in through Cloudflare Access.
- * Version:            1.0.0
+ * Version:            1.0.1
  * Requires at least:  6.3
  * Requires PHP:       8.0
  * Author:             Johannes Kistemaker
