@@ -82,6 +82,9 @@ When a request carries a Cloudflare Access token, the plugin downloads the publi
 
 == Changelog ==
 
+= Unreleased =
+* Maintenance: new plugin icon and automated release process. No functional changes.
+
 = 1.0.0 =
 * First release in the WordPress.org directory, continuing "Auto Login with Cloudflare" by Kan-Ru Chen.
 * Settings of the original plugin are copied over on activation.
