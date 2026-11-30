@@ -93,7 +93,7 @@ jobs:
         run: |
           version=$(sed -n 's/^ \* Version: *//p' "$SLUG.php" | head -1 | tr -d '\r ')
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          if [ "$RELEASE" = true ]; then zip="$SLUG-$version.zip"; else zip="$SLUG-test-${GITHUB_SHA::7}.zip"; fi
+          if [ "$RELEASE" = true ]; then zip="$SLUG-$version.zip"; else zip="$SLUG-test-build.zip"; fi
           echo "ZIP=$zip" >> "$GITHUB_ENV"
 
           mkdir -p "dist/$SLUG"
@@ -105,10 +105,17 @@ jobs:
       - name: Publish test build
         if: env.RELEASE != 'true'
         run: |
-          gh release delete test-build --yes --cleanup-tag 2>/dev/null || true
-          gh release create test-build "$ZIP" --target "$GITHUB_SHA" --prerelease \
-            --title "Test build ($GITHUB_REF_NAME @ ${GITHUB_SHA::7})" \
-            --notes "Automated build of $GITHUB_REF_NAME at ${GITHUB_SHA::7}, based on $VERSION. For testing only; not a release."
+          title="Test build ($GITHUB_REF_NAME @ ${GITHUB_SHA::7})"
+          notes="Automated build of $GITHUB_REF_NAME at ${GITHUB_SHA::7}, based on $VERSION. For testing only; not a release."
+          # Update the one test-build release in place; deleting and recreating it can leave a hidden draft.
+          if gh release view test-build >/dev/null 2>&1; then
+            git tag -f test-build "$GITHUB_SHA"
+            git push -q -f origin refs/tags/test-build
+            gh release upload test-build "$ZIP" --clobber
+            gh release edit test-build --draft=false --prerelease --title "$title" --notes "$notes"
+          else
+            gh release create test-build "$ZIP" --target "$GITHUB_SHA" --prerelease --title "$title" --notes "$notes"
+          fi
 
       - name: Publish release
         if: env.RELEASE == 'true'
