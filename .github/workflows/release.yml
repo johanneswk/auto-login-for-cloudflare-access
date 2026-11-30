@@ -1,17 +1,15 @@
 name: Build and release
 
-# Every run first runs `composer test` and `composer lint`; nothing is built or released if they fail.
-#
-# Push to any branch: builds the plugin zip and publishes it as the "Test build" pre-release.
+# Every push: the "check" job tests, lints and builds the plugin zip. Nothing is published.
 #
 # Release: Actions -> "Build and release" -> Run workflow (on main) -> choose patch, minor or major.
-# The workflow then
-#   1. bumps "Version:" in the plugin header and "Stable tag:" in readme.txt,
-#   2. renames the "= Unreleased =" changelog section in readme.txt to "= <version> =",
-#   3. commits "Release <version>", tags it and pushes both,
-#   4. publishes the GitHub release (notes = that changelog section),
-#   5. deploys to WordPress.org: SVN trunk, tags/<version>, and assets from .wordpress-org/.
-#      Needs repository secrets SVN_USERNAME and SVN_PASSWORD.
+#   check   - as above; nothing is released when it fails.
+#   release - bumps "Version:" and "Stable tag:", renames "= Unreleased =" in the readme.txt
+#             changelog, commits "Release <version>", tags it, and publishes the GitHub release
+#             with the zip (notes = that changelog section).
+#   deploy  - publishes that release zip to WordPress.org SVN: trunk, tags/<version>, and assets
+#             from .wordpress-org/. Needs repository secrets SVN_USERNAME and SVN_PASSWORD.
+#             If only this job fails, fix the cause and use "Re-run failed jobs".
 on:
   push:
     branches:
@@ -27,40 +25,64 @@ on:
           - major
         default: patch
 
-permissions:
-  contents: read
+# Each job requests only the permissions it needs.
+permissions: {}
 
-concurrency:
-  group: release
-  cancel-in-progress: false
+env:
+  SLUG: auto-login-for-cloudflare-access
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # push the release commit and tag, create releases
-    env:
-      SLUG: auto-login-for-cloudflare-access
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      RELEASE: ${{ github.event_name == 'workflow_dispatch' }}
+      contents: read
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
-      - name: Set up PHP
-        uses: shivammathur/setup-php@v2
+      - name: Set up PHP 8.0 (the minimum supported version)
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.0'
           tools: composer:v2
 
       - name: Test and lint
         run: |
+          composer validate --strict
           composer install --no-interaction --prefer-dist
           composer test
           composer lint
 
-      - name: Bump version
-        if: env.RELEASE == 'true'
+      - name: Build zip
+        run: |
+          composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+          .github/scripts/build-zip.sh
+
+  release:
+    if: github.event_name == 'workflow_dispatch'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the release commit and tag, create the release
+    concurrency:
+      group: release
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+    steps:
+      # Before checkout, so this third-party action never sees the stored write credentials.
+      - name: Set up PHP
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.0'
+          tools: composer:v2
+
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Bump version, commit and tag
+        id: bump
         env:
           BUMP: ${{ inputs.bump }}
         run: |
@@ -91,57 +113,55 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -qam "Release $version"
           git tag "$version"
-          git push -q origin HEAD:main "refs/tags/$version"
+          # Atomic: the commit and the tag land together or not at all.
+          git push -q --atomic origin HEAD:main "refs/tags/$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "Released $current -> $version"
-
-      - name: Install production dependencies
-        run: composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
 
       - name: Build zip
         run: |
-          version=$(sed -n 's/^ \* Version: *//p' "$SLUG.php" | head -1 | tr -d '\r ')
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          if [ "$RELEASE" = true ]; then zip="$SLUG-$version.zip"; else zip="$SLUG-test-build.zip"; fi
-          echo "ZIP=$zip" >> "$GITHUB_ENV"
+          composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+          echo "ZIP=$(.github/scripts/build-zip.sh)" >> "$GITHUB_ENV"
 
-          mkdir -p "dist/$SLUG"
-          shopt -s extglob
-          # Only the plugin goes in the zip: no dot-folders (.git, .github, .wordpress-org),
-          # GitHub docs, AI instructions, tests or lint config.
-          cp -r !(dist|README.md|assets|AGENTS.md|CLAUDE.md|tests|phpcs.xml.dist) "dist/$SLUG/"
-          (cd dist && zip -qr "../$zip" "$SLUG")
-
-      - name: Publish test build
-        if: env.RELEASE != 'true'
-        run: |
-          title="Test build ($GITHUB_REF_NAME @ ${GITHUB_SHA::7})"
-          notes="Automated build of $GITHUB_REF_NAME at ${GITHUB_SHA::7}, based on $VERSION. For testing only; not a release."
-          # Update the one test-build release in place; deleting and recreating it can leave a hidden draft.
-          if gh release view test-build >/dev/null 2>&1; then
-            git tag -f test-build "$GITHUB_SHA"
-            git push -q -f origin refs/tags/test-build
-            gh release upload test-build "$ZIP" --clobber
-            gh release edit test-build --draft=false --prerelease --title "$title" --notes "$notes"
-          else
-            gh release create test-build "$ZIP" --target "$GITHUB_SHA" --prerelease --title "$title" --notes "$notes"
-          fi
-
-      - name: Publish release
-        if: env.RELEASE == 'true'
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
         run: |
           notes=$(awk -v h="= $VERSION =" '$0 == h {f = 1; next} f && /^=/ {exit} f' readme.txt)
           gh release create "$VERSION" "$ZIP" --verify-tag --title "$VERSION" --latest \
             --notes "${notes:-Release $VERSION.}"
 
+  deploy:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.release.outputs.version }}
+          persist-credentials: false
+
+      - name: Download the release zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$VERSION" --pattern "$SLUG-$VERSION.zip" --dir dist
+          unzip -q "dist/$SLUG-$VERSION.zip" -d dist
+
       - name: Deploy to WordPress.org
-        if: env.RELEASE == 'true'
         env:
           SVN_URL: https://plugins.svn.wordpress.org/auto-login-for-cloudflare-access
           SVN_USERNAME: ${{ secrets.SVN_USERNAME }}
           SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
         run: |
           [ -n "$SVN_USERNAME" ] && [ -n "$SVN_PASSWORD" ] || { echo "::error::Add the SVN_USERNAME and SVN_PASSWORD repository secrets."; exit 1; }
-
           command -v svn >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq subversion >/dev/null; }
 
           if svn ls "$SVN_URL/tags/$VERSION" >/dev/null 2>&1; then

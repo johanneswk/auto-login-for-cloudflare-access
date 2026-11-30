@@ -46,8 +46,10 @@ Contributor and AI-agent instructions (rules, release process, conventions) are 
 Never edit version numbers by hand.
 
 1. While working, add changelog lines to `readme.txt` under an `= Unreleased =` heading at the top of `== Changelog ==`.
-2. Every push builds the zip and publishes it as the **Test build** pre-release on GitHub, for testing.
+2. Every push runs the tests and lint and builds the zip in GitHub Actions; nothing is published.
 3. To release: **Actions → Build and release → Run workflow** on `main`, and choose **patch**, **minor** or **major**. The workflow bumps the version in the plugin header and `Stable tag`, turns `= Unreleased =` into the version heading, commits and tags it, publishes the GitHub release, and deploys it to WordPress.org (SVN `trunk`, `tags/<version>` and `assets`).
+
+To build a zip locally for testing: `composer install --no-dev && .github/scripts/build-zip.sh`.
 
 Deploying needs the repository secrets `SVN_USERNAME` and `SVN_PASSWORD` (your WordPress.org SVN password).
 

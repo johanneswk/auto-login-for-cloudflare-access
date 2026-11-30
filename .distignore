@@ -1,0 +1,14 @@
+# Files and folders left out of the plugin zip (and WordPress.org trunk).
+# Paths are relative to the repository root. Add new development-only files here.
+/.git
+/.github
+/.wordpress-org
+/.gitignore
+/.distignore
+/AGENTS.md
+/CLAUDE.md
+/README.md
+/assets
+/dist
+/tests
+/phpcs.xml.dist

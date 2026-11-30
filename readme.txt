@@ -82,6 +82,9 @@ When a request carries a Cloudflare Access token, the plugin downloads the publi
 
 == Changelog ==
 
+= Unreleased =
+* Fix: ignore stray spaces around the AUD tag when it is set in wp-config.php.
+
 = 1.0.1 =
 * Maintenance: new plugin icon and automated release process. No functional changes.
 

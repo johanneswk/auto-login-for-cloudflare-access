@@ -1,4 +1,8 @@
 {
+    "name": "johanneswk/auto-login-for-cloudflare-access",
+    "description": "WordPress plugin: log in automatically when signed in through Cloudflare Access.",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
     "require": {
         "php": ">=8.0",
         "firebase/php-jwt": "^7.2.2"

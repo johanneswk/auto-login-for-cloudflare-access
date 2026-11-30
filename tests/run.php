@@ -125,6 +125,9 @@ namespace AutoLoginWithCloudflare {
     check('keys fetched from team domain', $wp['url'] === "https://$domain/cdn-cgi/access/certs");
     check('keys cached', validate_jwt($token()) === 'alice@example.com' && $wp['fetches'] === 1);
     check('aud as string', validate_jwt($token(['aud' => 'AUD1'])) === 'alice@example.com');
+    $wp['options']['AutoLoginWithCloudflare_aud'] = ' AUD1 ';
+    check('aud setting with stray spaces', validate_jwt($token()) === 'alice@example.com');
+    $wp['options']['AutoLoginWithCloudflare_aud'] = 'AUD1';
 
     $noExp = $claims;
     unset($noExp['exp']);

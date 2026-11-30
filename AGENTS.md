@@ -23,7 +23,9 @@ Keep his credit in the plugin header, `readme.txt`, `README.md` and `LICENSE`.
 | `.wordpress-org/` | WordPress.org listing images (icon, banner, screenshots); copied to SVN `assets/` on release |
 | `tests/run.php` | Test suite (no WordPress needed) |
 | `phpcs.xml.dist` | Lint rules: WordPress.org security and i18n rules, PHP 8.0 compatibility |
-| `.github/workflows/release.yml` | CI: test, lint, build, release, deploy to WordPress.org |
+| `.github/workflows/release.yml` | CI: jobs `check` (test, lint, build), `release` and `deploy` (WordPress.org) |
+| `.github/scripts/build-zip.sh` | Builds `dist/<slug>-<version>.zip`; used by CI and locally |
+| `.distignore` | Files left out of the plugin zip |
 | `README.md` | GitHub page for humans |
 
 `vendor/` is not committed. `composer.lock` pins firebase/php-jwt; the release zip is built with `vendor/` included.
@@ -36,7 +38,9 @@ composer test      # must print "failed 0"
 composer lint      # must report no errors
 ```
 
-Run both before every commit. CI runs them on every push and refuses to build or release when they fail.
+Run both before every commit. CI runs them on every push and refuses to release when they fail.
+
+To build the installable zip locally: `composer install --no-dev && .github/scripts/build-zip.sh`, then run `composer install` again to get the dev tools back.
 
 ## Rules for code changes
 
@@ -82,22 +86,18 @@ Use the prefixes `Fix:`, `New:`, `Security:`, `Improve:`, `Removed:` or `Mainten
 
 Releases are done by the maintainer, never by an agent unless asked explicitly.
 
-1. **Every push** to any branch: tests and lint, then build the zip and publish it as the **"Test build"** pre-release on GitHub.
+1. **Every push** to any branch: the `check` job runs tests and lint and builds the zip. Nothing is published.
 2. **Release:** run **Actions → Build and release → Run workflow** on `main` and choose `patch`, `minor` or `major`. The workflow:
-   1. runs tests and lint;
+   1. runs the `check` job;
    2. bumps the version in the header and `Stable tag`, and renames `= Unreleased =` to `= <version> =`;
    3. commits `Release <version>` as github-actions[bot], tags it, and pushes both;
    4. publishes the GitHub release, using that changelog section as the notes;
-   5. deploys to WordPress.org SVN: `trunk/`, `tags/<version>/`, and `assets/` from `.wordpress-org/`. This uses the repository secrets `SVN_USERNAME` and `SVN_PASSWORD`.
+   5. `deploy` job: uploads that exact release zip to WordPress.org SVN (`trunk/`, `tags/<version>/`) and mirrors `.wordpress-org/` to `assets/`. This uses the repository secrets `SVN_USERNAME` and `SVN_PASSWORD`. If only this job fails, fix the cause and use **Re-run failed jobs**; don't start a new release.
 3. After a release, run `git pull` before continuing; the workflow added a commit to `main`.
 
-Files that are not part of the plugin zip:
-- dot-folders;
-- `README.md` and `assets/`;
-- `AGENTS.md` and `CLAUDE.md`;
-- `tests/` and `phpcs.xml.dist`.
+Everything listed in `.distignore` stays out of the plugin zip and WordPress.org: tests, lint config, docs, CI and listing images. When you add a development-only file, add it to `.distignore`.
 
-If you add another development-only file, add it to the exclusion list in the "Build zip" step.
+CI security: each job requests only the permissions it needs. Only `release` can write to the repo, and only `deploy` sees the SVN secrets. Third-party actions are pinned to a commit SHA; keep it that way when you update them.
 
 ## Git conventions
 

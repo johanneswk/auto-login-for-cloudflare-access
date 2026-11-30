@@ -75,9 +75,9 @@ function get_auth_domain(): string
     return normalize_domain(get_config('WP_CF_ACCESS_AUTH_DOMAIN', 'AutoLoginWithCloudflare_auth_domain'));
 }
 
-function get_jwt_aud()
+function get_jwt_aud(): string
 {
-    return get_config('WP_CF_ACCESS_JWT_AUD', 'AutoLoginWithCloudflare_aud');
+    return trim((string) get_config('WP_CF_ACCESS_JWT_AUD', 'AutoLoginWithCloudflare_aud'));
 }
 
 function get_redirect_login()
